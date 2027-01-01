@@ -13,3 +13,6 @@ android/keystore.properties
 # Real reports and claim sheets hold customer details.
 *.xlsx
 *.pdf
+# These two are made to be shared, so they are kept here.
+!/PMS-Tracker.apk
+!/PMS-Tracker-Guide.pdf
