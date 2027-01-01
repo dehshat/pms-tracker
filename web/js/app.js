@@ -245,7 +245,8 @@ const STATE = { waiting: 'Waiting to be read', reading: 'Reading…', ready: 'Ch
 
 function drawQueue() {
   const badge = document.querySelector('nav b');
-  if (badge) badge.textContent = drafts.length;
+  if (badge && drafts.length) badge.textContent = drafts.length;
+  else if (badge) badge.remove();
   const queue = document.getElementById('queue');
   if (!queue) return;
   if (!drafts.length) {
@@ -271,6 +272,7 @@ async function discard(d) {
 async function drop(d) {
   drafts = drafts.filter(x => x !== d);
   await store.remove(d.id);
+  drawQueue();
 }
 
 /** Reads waiting photos one after another. */
@@ -369,7 +371,11 @@ function reportForm({ fields, source = {}, submitText, onChange = () => {}, onSu
   return h('form', { className: 'report', onsubmit: async e => {
     e.preventDefault();
     submit.disabled = true;
-    try { await onSubmit(); } catch (err) { toast(err.message, true); } finally { submit.disabled = false; }
+    submit.textContent = 'Saving…'; // Google can take 10 seconds or more
+    try { await onSubmit(); } catch (err) { toast(err.message, true); } finally {
+      submit.disabled = false;
+      submit.textContent = submitText;
+    }
   } },
   h('datalist', { id: 'models' }, MODELS.map(m => h('option', { value: m }))),
   GROUPS.map(([title, list]) => h('section', {}, h('h2', {}, title), h('div', { className: 'grid' }, list.map(field)))),
