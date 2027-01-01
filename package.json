@@ -1,0 +1,9 @@
+{
+  "name": "pms-tracker",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/",
+    "dev": "node tests/dev-server.js",
+    "deploy": "npx firebase-tools@16 deploy --only hosting"
+  }
+}

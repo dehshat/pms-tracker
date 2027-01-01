@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three carbon copies of a service report with a tick on the top sheet. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#F2A9BC" android:pathData="M47,32h28v36h-28z" />
+    <path android:fillColor="#F7D64A" android:pathData="M41,37h28v36h-28z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M35,42h28v36h-28z" />
+    <path android:strokeColor="#1F2F7A" android:strokeWidth="4" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M42,61l5,5l10,-12" />
+</vector>

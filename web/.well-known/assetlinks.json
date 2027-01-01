@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "in.pmstracker.app",
+    "sha256_cert_fingerprints": ["63:C6:38:AA:7F:CB:6A:53:85:AD:8A:75:1F:05:E8:71:3D:0E:A9:74:21:2A:C8:36:47:B9:55:10:36:03:90:A9"]
+  }
+}]

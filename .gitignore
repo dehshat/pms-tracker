@@ -1,0 +1,15 @@
+node_modules/
+.gradle/
+build/
+.firebase/
+firebase-debug.log
+local.properties
+# Signing key and passwords for the Android app. Keep a private backup, never commit.
+android/keystore.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+# Real reports and claim sheets hold customer details.
+*.xlsx
+*.pdf
