@@ -37,5 +37,18 @@
                 <data android:scheme="https" android:host="${pmsHost}" />
             </intent-filter>
         </activity>
+
+        <!-- Both are needed. LauncherActivity switches the first one on by name at every start, and
+             Android stops the app if it is not declared here. -->
+        <activity
+            android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
+            android:exported="false">
+            <meta-data
+                android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL"
+                android:value="https://${pmsHost}/" />
+        </activity>
+        <activity
+            android:name="com.google.androidbrowserhelper.trusted.FocusActivity"
+            android:exported="false" />
     </application>
 </manifest>
