@@ -233,15 +233,70 @@ function setUser_(req, admin) {
 
 /* ---------------------------------------------------- reading a PMS report */
 
+/**
+ * Two readers look at the photo: one on the phone (sent along as `device`), one here. The one here is skipped when
+ * the phone is sure of everything. `check` lists the fields a person should compare with the photo.
+ */
 function extract_(req) {
   const blob = imageBlob_(req.photo, 'report.jpg');
   const useGemini = !!prop_('GEMINI_API_KEY', '');
-  const raw = useGemini ? readWithGemini_(blob) : parseReportText_(readWithDrive_(blob));
-  const result = enrich_(tidyFields_(raw), machines_().rows());
-  result.reader = useGemini ? 'gemini' : 'drive';
+  const device = deviceReading_(req.device), machines = machines_().rows();
+  let here = null;
+  if (useGemini || !device || unsure_(device.sure, device.fields).length) {
+    try {
+      here = tidyFields_(useGemini ? readWithGemini_(blob) : parseReportText_(readWithDrive_(blob)));
+    } catch (e) {
+      if (!device) throw e;
+      console.warn('Second reader: ' + e); // the daily limit, most likely. The phone's reading still counts.
+    }
+  }
+  const both = device ? combine_(device, here) : { fields: here, sure: null, serialOptions: [] };
+  const result = enrich_(both.fields, machines, both);
+  result.reader = [device && 'device', here && (useGemini ? 'gemini' : 'drive')].filter(Boolean).join('+');
   const clash = findDuplicate_(result.fields, null);
   if (clash) result.warnings.unshift(duplicateText_(clash));
   return result;
+}
+
+const NUMBER_FIELDS = ['complaintNo', 'tsrNo', 'tsrDate', 'serialNo', 'modelNo', 'phone'];
+const SHAPES = { complaintNo: /^PM\d{10}$/, tsrNo: /^\d{6}[A-Z]{0,4}$/, tsrDate: /^\d{4}-\d\d-\d\d$/, serialNo: /^\d{2,7}$/, modelNo: /^MEK-\d{4}[A-Z]$/, phone: /^[6-9]\d{9}$/ };
+
+/** What the phone read, made safe. Null when the phone sent nothing usable. */
+function deviceReading_(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.fields) return null;
+  const f = Object.assign({}, raw.fields), sure = {}, given = raw.sure || {};
+  const pin = digits_(clean_(f.pin));
+  if (/^\d{6}$/.test(pin) && f.address && Number(given.pin) > 0.6) f.address = clean_(f.address) + ' - ' + pin;
+  const fields = tidyFields_(f);
+  FIELDS.forEach(k => { sure[k] = Math.min(1, Math.max(0, Number(given[k]) || 0)); });
+  const options = (Array.isArray(raw.serialOptions) ? raw.serialOptions : []).slice(0, 8)
+    .map(o => [clean_(o && o[0], 20), Number(o && o[1]) || 0]).filter(o => /^\d{2,7}$/.test(o[0]));
+  return { fields: fields, sure: sure, serialOptions: options };
+}
+
+/** Fields that are too doubtful to trust. Empty optional fields are normal: people leave them blank. */
+function unsure_(sure, fields) {
+  return Object.keys(sure).filter(k => {
+    if (k === 'verified' || k === 'product' || k === 'installDate' || k === 'altPhone') return false; // not on the form
+    if (!fields[k]) return !!REQUIRED[k] || (k === 'phone' && sure[k] > 0 && sure[k] < 0.5); // something is written there
+    // Hospital names are the hardest to read, so only near certainty counts.
+    return sure[k] < (k === 'hospital' ? 0.96 : NUMBER_FIELDS.indexOf(k) < 0 ? 0.8 : 0.9);
+  });
+}
+
+/** Two readings of one report. Agreement makes a value sure; otherwise the phone's reading wins unless it was a guess. */
+function combine_(device, here) {
+  if (!here) return device;
+  FIELDS.forEach(k => {
+    const a = device.fields[k], b = here[k], number = NUMBER_FIELDS.indexOf(k) >= 0;
+    if (!b || k === 'verified' || (number && !SHAPES[k].test(b))) return;
+    if (!a && device.sure[k] >= 0.9) return; // the phone is sure that nothing is written there
+    const same = number ? a === b : similarity_(a, b) > 0.95;
+    if (same) device.sure[k] = Math.max(device.sure[k], 0.97);
+    else if (!a || device.sure[k] < (number ? 0.5 : 0.7)) { device.fields[k] = b; device.sure[k] = 0.5; }
+    else if (number && device.sure[k] < 0.95) device.sure[k] = Math.min(device.sure[k], 0.8);
+  });
+  return device;
 }
 
 /** Google Drive's own text recognition. Free, and the photo stays in this Google account. */
@@ -301,7 +356,7 @@ function readWithGemini_(blob) {
 function parseReportText_(text) {
   const t = String(text || '').replace(/\r/g, '\n').replace(/[\u2010-\u2015]/g, '-').replace(/[ \t]+/g, ' ');
   // Takes what follows a label, up to the next printed label or the end of the line.
-  const stops = '(?:Report No|Service Notification|Customer ID|Call Attend|Call Close|Time ?:|Hospital ?/|Address ?:|City ?:|' +
+  const stops = '(?:Report No|Service Notification|Customer ID|Call Attend|Call Close|Time ?:|Hospital ?/|Lab ?/ ?H|Address ?:|City ?:|' +
     'State ?:|Pin ?:|Breakdown|Contact Person|Department|P\\.? ?M\\.? ?S\\b|Tel\\.? ?/|Email|Application|Equipment|' +
     'Warranty|AMC|Model ?:|Serial|Problem|Site |Expired|Action)';
   const after = label => {
@@ -313,15 +368,17 @@ function parseReportText_(text) {
   const pm = t.match(/P\s?M\s?[-.:]?\s?((?:[0-9OoQDIl|SsBZz]\s?){10})(?![0-9])/);
   f.complaintNo = pm ? 'PM' + digits_(pm[1]) : '';
 
-  const top = t.split(/Call Attend|Hospital ?\/|Address ?:/i)[0].replace(/1800\s?103\s?8182/g, ' ')
+  const top = t.split(/Call Attend|Hospital ?\/|Lab ?\/ ?H|Address ?:/i)[0].replace(/1800\s?103\s?8182/g, ' ')
     .replace(/P\s?M\s?[0-9 ]{10,}/g, ' ');
-  const tsr = top.match(/(?:^|[^0-9])([0-9]{6})(?![0-9])/) || t.match(/Report No[^\n]*\n?[^0-9\n]*([0-9]{6})(?![0-9])/i);
-  f.tsrNo = tsr ? tsr[1] : '';
+  const tsr = top.match(/(?:^|[^0-9])([0-9]{6} ?(?:[A-Z]{2,4}\b)?)(?![0-9])/) || t.match(/Report No[^\n]*\n?[^0-9\n]*([0-9]{6})(?![0-9])/i);
+  f.tsrNo = tsr ? tsr[1].replace(' ', '') : '';
 
   const date = t.match(/(?:^|[^0-9])([0-3]?\d)\s?[-./]\s?([01]?\d)\s?[-./]\s?((?:20)?\d{2})(?![0-9])/);
-  f.tsrDate = date ? date[1] + '-' + date[2] + '-' + date[3] : '';
+  const named = t.match(/(?:^|[^0-9])([0-3]?\d)\s?[-./ ]?\s?(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\s?[-./ ]?\s?((?:20)?\d{2})(?![0-9])/i);
+  f.tsrDate = date ? date[1] + '-' + date[2] + '-' + date[3]
+    : named ? named[1] + '-' + (MONTHS.indexOf(named[2].toUpperCase()) + 1) + '-' + named[3] : '';
 
-  f.hospital = after('Hospital ?/ ?Lab Name');
+  f.hospital = after('(?:Hospital ?/ ?Lab|Lab ?/ ?Hospital) Name');
   f.address = after('Address');
   f.city = after('City');
   f.state = after('State');
@@ -363,8 +420,16 @@ function tidyFields_(raw) {
  * Fills customer details from the machine register. The paper form has no installation date or
  * alternate number, and the register spelling is the one used in past claims.
  */
-function enrich_(fields, machines) {
-  const source = {}, warnings = [];
+function enrich_(fields, machines, reading) {
+  const source = {}, warnings = [], sure = reading && reading.sure;
+  spellWords_(fields, machines);
+  const read = fields.serialNo;
+  const near = nearSerial_(fields, machines, (reading && reading.serialOptions) || []);
+  if (near) {
+    const swap = !sure || sure.serialNo < 0.95;
+    if (swap) { fields.serialNo = near.serialNo; fields.modelNo = near.modelNo; }
+    warnings.push('Serial No was read as ' + read + '. The machine list has ' + near.serialNo + ' at this hospital' + (swap ? ', so that is filled in' : '') + '. Check it.');
+  }
   FIELDS.forEach(k => { source[k] = fields[k] && k !== 'verified' ? 'report' : ''; });
   const found = matchMachine_(fields, machines);
   if (found) {
@@ -374,7 +439,11 @@ function enrich_(fields, machines) {
       warnings.push('The report says "' + fields.hospital + '" but this machine is registered at "' + m.hospital +
         '". Check the serial number and the hospital name.');
     } else {
-      MACHINE_FIELDS.forEach(k => { if (m[k]) { fields[k] = m[k]; source[k] = 'register'; } });
+      // Another machine at the same hospital shares the address, but not its own history.
+      const other = found.by !== 'serial' && fields.serialNo && fields.serialNo !== m.serialNo;
+      MACHINE_FIELDS.filter(k => !other || ['product', 'installDate', 'amcStatus'].indexOf(k) < 0)
+        .forEach(k => { if (m[k]) { fields[k] = m[k]; source[k] = 'register'; } });
+      if (sure && found.by === 'serial') { sure.serialNo = sure.modelNo = read === fields.serialNo ? 1 : 0.5; }
     }
     if (found.by !== 'serial') {
       if (!fields.serialNo) { fields.serialNo = m.serialNo; source.serialNo = 'register'; }
@@ -388,7 +457,79 @@ function enrich_(fields, machines) {
     const gap = monthIndex_(fields.tsrDate.slice(0, 7)) - monthIndex_(month);
     if (gap < 0 || gap > 2) warnings.push('TSR Date does not fit the month in the Complaint No. Check both.');
   }
-  return { fields: fields, source: source, warnings: warnings, matched: !!found };
+  const check = sure ? unsure_(sure, fields).filter(k => source[k] !== 'register') : [];
+  return { fields: fields, source: source, warnings: warnings, matched: !!found, check: check };
+}
+
+/**
+ * Handwritten 4 and 9, or 1 and 7, look alike. When the serial number read is not in the machine list, but one that
+ * could be read the same way is, and the hospital or phone number agrees too, returns that machine.
+ */
+function nearSerial_(f, machines, options) {
+  if (!f.serialNo || machines.some(m => m.serialNo === f.serialNo && (!f.modelNo || m.modelNo === f.modelNo))) return null;
+  const near = machines.filter(m => (!f.modelNo || m.modelNo === f.modelNo) &&
+    (options.some(o => o[0] === m.serialNo && o[1] > 0.005) || looksLike_(f.serialNo, m.serialNo)) &&
+    ((f.phone && (m.phone === f.phone || m.altPhone === f.phone)) || (f.hospital && m.hospital && similarity_(f.hospital, m.hospital) >= 0.55)));
+  return near.length === 1 ? near[0] : null;
+}
+
+/** Same number, apart from one digit that is easily mistaken for the other. */
+function looksLike_(a, b) {
+  if (a.length !== b.length) return false;
+  const off = a.split('').map((c, i) => c + b[i]).filter(p => p[0] !== p[1]);
+  return off.length === 1 && / (49|94|17|71|27|72|06|60|38|83|56|65|35|53) /.test(' ' + off[0] + ' ');
+}
+
+// Words that are on most reports. Handwriting readers get one or two letters of them wrong.
+const NAME_WORDS = ('Laboratory Laboratories Pathology Pathological Hospital Hospitals Diagnostic Diagnostics Computerised Computerized ' +
+  'Clinical Centre Center Clinic Polyclinic Multispeciality Multispecialty Medical Nursing Memorial General Children Maternity ' +
+  'Research Institute Healthcare Foundation Charitable Trust Blood Speciality Specialty Surgical Services Scientific Advance Advanced').split(' ');
+const PLACE_WORDS = 'Complex Opposite Station Market Nagar Chowk Building Apartment Society Shopping Floor Highway Circle Hospital College'.split(' ');
+
+/** Corrects common words, and city names already in the machine list, when they are a letter or two off. */
+function spellWords_(f, machines) {
+  const list = words => { const o = {}; words.forEach(w => { o[w.toLowerCase()] = w; }); return o; };
+  const known = list(NAME_WORDS.concat('College'));
+  const fix = (text, words) => text.replace(/[A-Za-z]{5,}/g, w => {
+    // A capital L is often read as "Cu".
+    const low = w.toLowerCase(), twin = low.replace(/^cu/, 'la');
+    if (words[low]) return w;
+    const limit = low.length >= 9 ? 3 : low.length >= 7 ? 2 : 1;
+    let best = '', least = limit + 1, tie = false;
+    Object.keys(words).forEach(k => {
+      if (Math.abs(k.length - low.length) > limit) return;
+      const d = Math.min(distance_(low, k), twin === low ? 99 : distance_(twin, k) + 0.5);
+      if (d < least) { least = d; best = k; tie = false; } else if (d === least) tie = true;
+    });
+    if (!best || (tie && least > 1)) return w;
+    return w === w.toUpperCase() ? words[best].toUpperCase() : words[best];
+  });
+  // Words written close together come out as one: "ShreePathologylab".
+  const split = text => text.replace(/[A-Za-z]{11,}/g, w => {
+    const low = w.toLowerCase();
+    for (const k of ['laboratory', 'pathology', 'hospital', 'diagnostic', 'clinical', 'computerised', 'multispeciality']) {
+      if (known[low] || Object.keys(known).some(x => distance_(low, x) < 3)) return w;
+      const n = k.length;
+      if (low.length - n < 3) continue;
+      if (distance_(low.slice(0, n), k) < 2) return w.slice(0, n) + ' ' + w.slice(n).replace(/^l[oa]b$/i, 'Lab');
+      if (distance_(low.slice(-n), k) < 2) return w.slice(0, -n) + ' ' + w.slice(-n);
+    }
+    return w;
+  });
+  f.hospital = split(split(f.hospital));
+  f.hospital = fix(f.hospital, known).replace(/\bl[oe]{1,2}b\b/gi, 'Lab');
+  f.address = fix(f.address, list(PLACE_WORDS));
+  f.city = fix(f.city, list(machines.map(m => m.city).filter(c => /^[A-Za-z]{5,}$/.test(c))));
+}
+
+function distance_(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
 }
 
 function matchMachine_(f, machines) {

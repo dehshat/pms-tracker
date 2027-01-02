@@ -1,7 +1,8 @@
 import * as auth from './auth.js';
 import { api } from './api.js';
 import * as store from './drafts.js';
-import { readFiles } from './images.js';
+import { readFiles, turnPhoto } from './images.js';
+import { readOnDevice, warmUp } from './reader.js';
 import { buildWorkbook, readMachines } from './excel.js';
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -224,6 +225,7 @@ function uploadScreen(main) {
     h('p', { className: 'quiet' }, 'Pick as many as you like. Lay the report flat, in good light, with all four corners in the photo.'),
     h('section', { id: 'queue', 'aria-live': 'polite' }));
   drawQueue();
+  warmUp();
 }
 
 async function addFiles(files) {
@@ -285,21 +287,39 @@ async function work() {
       d.state = 'reading'; d.note = '';
       refresh(d);
       try {
-        const r = await api('extract', { photo: d.photo });
-        Object.assign(d, { state: 'ready', fields: r.fields, original: { ...r.fields }, source: r.source, warnings: r.warnings, reader: r.reader });
+        if (d.device === undefined) {
+          d.device = await readOnDevice(d.photo);
+          if (d.device && d.device.turned) {
+            Object.assign(d, await turnPhoto(d.photo, d.device.turned));
+            refresh(d);
+          }
+          if (drafts.includes(d)) await store.save(d.state === 'reading' ? { ...d, state: 'waiting' } : d);
+        }
+        if (d.state !== 'reading') continue; // the person chose to type it
+        const r = await api('extract', { photo: d.photo, device: d.device });
+        if (d.state !== 'reading') continue;
+        Object.assign(d, { state: 'ready', fields: r.fields, original: { ...r.fields }, source: r.source, warnings: r.warnings, reader: r.reader, check: r.check || [] });
       } catch (e) {
+        if (d.state !== 'reading') continue;
         if (e.code === 'NETWORK') {
           Object.assign(d, { state: 'waiting', note: 'Waiting for internet' });
           refresh(d);
           return;
         }
-        Object.assign(d, { state: 'ready', fields: { verified: 'Verified' }, original: {}, source: {}, reader: 'none',
-          warnings: [e.message + ' You can type the details yourself.'] });
+        Object.assign(d, byHand(d), { warnings: [e.message + ' You can type the details yourself.'] });
       }
       if (drafts.includes(d)) await store.save(d);
       refresh(d);
     }
   } finally { working = false; }
+}
+
+/** Starts the form without the server: with what this phone read, if anything, and the rest to be typed. */
+function byHand(d) {
+  const seen = d.device || { fields: {}, sure: {} }, fields = { verified: 'Verified' };
+  for (const [key] of FIELDS) if (seen.fields[key]) fields[key] = seen.fields[key];
+  return { state: 'ready', fields, original: { ...fields }, source: {}, warnings: [], reader: d.device ? 'device' : 'none',
+    check: Object.keys(fields).filter(k => seen.sure[k] < 0.9) };
 }
 
 function refresh(d) {
@@ -311,22 +331,34 @@ function refresh(d) {
 
 function photoPane(src) {
   let zoom = 1;
-  const img = h('img', { src, alt: 'Photo of the service report' });
-  const set = z => { zoom = Math.min(4, Math.max(1, z)); img.style.width = zoom * 100 + '%'; };
-  return h('div', { className: 'photo' }, h('div', { className: 'scroll', tabIndex: 0, 'aria-label': 'Report photo' }, img),
+  const mark = h('i', { hidden: true }), sheet = h('div', { className: 'sheet' }, h('img', { src, alt: 'Photo of the service report' }), mark);
+  const scroll = h('div', { className: 'scroll', tabIndex: 0, 'aria-label': 'Report photo' }, sheet);
+  const set = z => { zoom = Math.min(4, Math.max(1, z)); sheet.style.width = zoom * 100 + '%'; };
+  const pane = h('div', { className: 'photo' }, scroll,
     h('div', { className: 'zoom' },
       h('button', { type: 'button', 'aria-label': 'Zoom out', onclick: () => set(zoom - 0.75) }, '−'),
       h('button', { type: 'button', 'aria-label': 'Zoom in', onclick: () => set(zoom + 0.75) }, '+')));
+  /** Moves to a part of the photo, given as [left, top, right, bottom] from 0 to 1, and outlines it. */
+  pane.show = ([x0, y0, x1, y1]) => {
+    set(Math.min(3, 0.85 / Math.max(0.1, x1 - x0)));
+    Object.assign(mark.style, { left: x0 * 100 + '%', top: y0 * 100 + '%', width: (x1 - x0) * 100 + '%', height: (y1 - y0) * 100 + '%' });
+    mark.hidden = false;
+    scroll.scrollTo({ left: (x0 + x1) / 2 * sheet.offsetWidth - scroll.clientWidth / 2, top: (y0 + y1) / 2 * sheet.offsetHeight - scroll.clientHeight / 2 });
+  };
+  return pane;
 }
 
 /** The claim-sheet form. `fields` is changed in place as the person types. */
-function reportForm({ fields, source = {}, submitText, onChange = () => {}, onSubmit, extra = [] }) {
+function reportForm({ fields, source = {}, check = [], onLook = () => {}, submitText, onChange = () => {}, onSubmit, extra = [] }) {
   const inputs = {}, hints = {}, touched = new Set();
   const showSource = key => {
-    hints[key].textContent = { register: 'Filled from the machine list', report: '' }[source[key]] ||
-      FIELDS.find(f => f[0] === key)[2].hint || '';
-    hints[key].classList.toggle('register', source[key] === 'register');
+    const doubt = check.includes(key);
+    hints[key].textContent = doubt ? (fields[key] ? 'Hard to read. Compare with the photo.' : 'Could not read this. Look at the photo.')
+      : { register: 'Filled from the machine list', report: '' }[source[key]] || FIELDS.find(f => f[0] === key)[2].hint || '';
+    hints[key].classList.toggle('register', !doubt && source[key] === 'register');
+    inputs[key].classList.toggle('doubt', doubt);
   };
+  const clear = key => { if (check.includes(key)) check.splice(check.indexOf(key), 1); };
   const set = (key, value) => { fields[key] = value; inputs[key].value = value; };
 
   const findMachine = async () => {
@@ -337,7 +369,7 @@ function reportForm({ fields, source = {}, submitText, onChange = () => {}, onSu
     let filled = 0;
     for (const key of Object.keys(m)) {
       if (key === 'serialNo' || !m[key] || touched.has(key) || fields[key] === m[key]) continue;
-      set(key, m[key]); source[key] = 'register'; showSource(key); filled++;
+      set(key, m[key]); source[key] = 'register'; clear(key); showSource(key); filled++;
     }
     if (filled) { onChange(); toast('Customer details filled from the machine list. Check them.'); }
   };
@@ -352,8 +384,9 @@ function reportForm({ fields, source = {}, submitText, onChange = () => {}, onSu
     input.value = fields[key] || '';
     input.addEventListener('input', () => {
       fields[key] = o.upper ? input.value.toUpperCase() : input.value;
-      touched.add(key); source[key] = ''; showSource(key); onChange();
+      touched.add(key); source[key] = ''; clear(key); showSource(key); onChange();
     });
+    input.addEventListener('focus', () => onLook(key));
     if (o.lookup) input.addEventListener('change', findMachine);
     input.setAttribute('aria-describedby', 'h-' + key);
     hints[key] = h('small', { id: 'h-' + key });
@@ -393,7 +426,7 @@ function checkScreen(main, current, id) {
     main.append(head, h('div', { className: 'check' }, pane, h('div', {},
       h('p', { className: 'note' }, d.state === 'reading' ? 'Reading the report. This takes a few seconds…' : d.note || 'Waiting for its turn to be read.'),
       h('button', { type: 'button', onclick: () => {
-        Object.assign(d, { state: 'ready', fields: { verified: 'Verified' }, original: {}, source: {}, warnings: [], reader: 'none' });
+        Object.assign(d, byHand(d));
         store.save(d); render();
       } }, 'Type the details instead'))));
     return;
@@ -402,7 +435,9 @@ function checkScreen(main, current, id) {
   const saveSoon = () => { clearTimeout(timer); timer = setTimeout(() => { if (drafts.includes(d)) store.save(d); }, 400); };
   main.append(head, h('div', { className: 'check' }, pane, h('div', {},
     (d.warnings || []).map(w => h('p', { className: 'note warn' }, w)),
-    reportForm({ fields: d.fields, source: d.source, submitText: 'Save to claim sheet', onChange: saveSoon,
+    d.check && d.check.length > 0 && h('p', { className: 'note doubt' }, plural(d.check.length, 'yellow field') + ' to compare with the photo. Tap a field to see it on the photo.'),
+    reportForm({ fields: d.fields, source: d.source, check: d.check, submitText: 'Save to claim sheet', onChange: saveSoon,
+      onLook: key => { const spot = d.device && d.device.spots && d.device.spots[key]; if (spot) pane.show(spot); },
       onSubmit: async () => {
         const corrected = FIELDS.filter(([k]) => (d.original[k] || '') !== (d.fields[k] || '')).length;
         await api('saveReport', { clientId: d.id, fields: d.fields, photo: d.photo, thumb: d.thumb, reader: d.reader, corrected });

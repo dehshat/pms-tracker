@@ -109,7 +109,7 @@ function createBackend({ admin = 'owner@example.com', properties = {} } = {}) {
     Session: { getEffectiveUser: () => ({ getEmail: () => admin }) },
     DriveApp: { createFolder: n => new Folder(n), getFolderById: i => state.files[i], getFileById: i => { if (!state.files[i]) throw new Error('No such file'); return state.files[i]; } },
     Drive: { Files: { create: () => ({ id: 'ocr-doc' }), remove: () => { state.ocrRemoved = (state.ocrRemoved || 0) + 1; } } },
-    DocumentApp: { openById: () => ({ getBody: () => ({ getText: () => state.ocrText }) }) },
+    DocumentApp: { openById: () => ({ getBody: () => ({ getText: () => { if (state.ocrText === null) throw new Error('Service invoked too many times for one day'); return state.ocrText; } }) }) },
     SpreadsheetApp: {
       create: n => new Book(n), openById: i => state.books[i], flush() {}, ValueType: { IMAGE },
       newCellImage: () => { const img = { valueType: IMAGE }; const b = { setSourceUrl: u => { if (!state.cellImages) throw new Error('not allowed'); img.url = u; return b; }, setAltTextTitle: () => b, build: () => img }; return b; }
@@ -137,7 +137,7 @@ function createBackend({ admin = 'owner@example.com', properties = {} } = {}) {
   };
   const context = vm.createContext(globals);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/Code.gs'), 'utf8') +
-    '\n;globalThis.__test = { parseReportText_, tidyFields_, enrich_, similarity_, clean_, CLAIM_HEADERS };', context);
+    '\n;globalThis.__test = { parseReportText_, tidyFields_, enrich_, similarity_, clean_, CLAIM_HEADERS, deviceReading_, spellWords_ };', context);
   context.setup();
   return {
     state, props, fn: context.__test,

@@ -40,6 +40,21 @@ async function readPdf(file) {
   return pages;
 }
 
+/** Turns a stored photo upright: `turns` quarter turns clockwise. */
+export async function turnPhoto(photo, turns) {
+  const img = new Image();
+  img.src = 'data:image/jpeg;base64,' + photo;
+  await img.decode();
+  const canvas = document.createElement('canvas'), w = img.naturalWidth, h = img.naturalHeight;
+  canvas.width = turns % 2 ? h : w;
+  canvas.height = turns % 2 ? w : h;
+  const ctx = canvas.getContext('2d');
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(turns * Math.PI / 2);
+  ctx.drawImage(img, -w / 2, -h / 2);
+  return pack(canvas, canvas.width, canvas.height);
+}
+
 function pack(source, width, height) {
   return { photo: jpeg(source, width, height, PHOTO), thumb: jpeg(source, width, height, THUMB) };
 }

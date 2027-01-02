@@ -34,7 +34,7 @@ android/       the Android app, which opens the website full screen
 
 Every request carries a sign-in token. The server checks it with Google, then checks that the person is approved and allowed to do what they ask.
 
-**Reading the report.** By default Google Drive's text recognition reads the photo inside the owner's account. It is weak on handwriting, so the app also matches the serial number, phone or hospital against the machine list and fills in the customer from there. See [docs/SETUP.md](docs/SETUP.md#reading-handwriting-better) for the more accurate option and its privacy trade-off.
+**Reading the report.** The app reads the photo on the phone itself (`web/reader/`): it finds the printed form, straightens it, cuts out each answer and reads it knowing what it must look like (a phone number has 10 digits, a complaint number contains a date, and so on). When it is unsure about something, Google Drive's text recognition, inside the owner's account, gives a second opinion. The machine list then fills in the customer and fixes near misses in the serial number. Fields that are still doubtful turn yellow, and tapping a field shows that spot on the photo. Everything is free, and photos go to nobody outside your Google account. See [docs/SETUP.md](docs/SETUP.md#reading-handwriting-better).
 
 **Which month a report goes in.** The month inside the complaint number (`PM2610...` is October 2026). If the number has another format, the TSR date decides.
 

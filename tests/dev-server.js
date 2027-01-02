@@ -9,6 +9,7 @@ backend.state.ocrText = process.env.OCR_TEXT ? fs.readFileSync(process.env.OCR_T
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json' };
+const WORKER_RULES = { 'Content-Security-Policy': require('../firebase.json').hosting.headers.find(h => h.source === '/reader/worker.js').headers[0].value };
 const FAKE_CONFIG = `export const firebaseConfig = { apiKey: 'dev' }; export const apiUrl = '/exec';`;
 const FAKE_AUTH = `
 export const configured = true;
@@ -24,7 +25,7 @@ export const token = async () => 'h.' + btoa(JSON.stringify({ email: who.email, 
 
 http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  const send = (code, type, body) => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); };
+  const send = (code, type, body) => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', ...(url === '/reader/worker.js' ? WORKER_RULES : {}) }); res.end(body); };
   if (req.method === 'POST' && url === '/exec') {
     const chunks = [];
     req.on('data', c => chunks.push(c)).on('end', () => {

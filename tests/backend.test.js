@@ -200,6 +200,74 @@ test('Gemini is used only with a key, and falls back to the next model', () => {
   assert.deepEqual([r.fields.complaintNo, r.fields.tsrDate, r.fields.modelNo, r.fields.amcStatus], ['PM2610016099', '2026-10-30', 'MEK-6420P', '']);
 });
 
+const sureOf = (value, changes = {}) => ({ ...Object.fromEntries(Object.keys(FIELDS).map(k => [k, value])), ...changes });
+const device = (fields = {}, sure = {}, serialOptions = []) => ({ fields: { ...FIELDS, installDate: '', product: '', ...fields }, sure: sureOf(1, sure), serialOptions });
+
+test('a sure reading from the phone needs no second reader', () => {
+  const b = team();
+  const r = b.ok({ action: 'extract', token: ASHA, photo: JPEG, device: device({ pin: '402201' }, { pin: 1 }) });
+  assert.equal(r.reader, 'device'); assert.equal(b.state.ocrRemoved || 0, 0);
+  assert.equal(r.fields.complaintNo, 'PM2610016099'); assert.equal(r.fields.address, 'Station Road - 402201');
+  assert.deepEqual(r.check, []);
+});
+
+test('two readers: agreeing makes sure, a guess gives way, a difference is marked', () => {
+  const b = team();
+  b.state.ocrText = ocr;
+  const r = b.ok({ action: 'extract', token: ASHA, photo: JPEG,
+    device: device({ tsrNo: '234561', serialNo: '153607', phone: '' }, { complaintNo: 0.6, tsrNo: 0.85, serialNo: 0.3, phone: 0.3 }) });
+  assert.equal(r.reader, 'device+drive');
+  assert.deepEqual([r.fields.complaintNo, r.fields.tsrNo, r.fields.serialNo, r.fields.phone], ['PM2610016099', '234561', '153601', '9000012345']);
+  assert.deepEqual(r.check, ['tsrNo', 'serialNo', 'phone']);
+  assert.equal(b.ok({ action: 'extract', token: ASHA, photo: JPEG, device: device({ phone: '' }, { tsrNo: 0.85 }) }).fields.phone, '');
+});
+
+test('the phone reading still counts when Google is out of turns', () => {
+  const b = team();
+  b.state.ocrText = null;
+  const r = b.ok({ action: 'extract', token: ASHA, photo: JPEG, device: device({}, { tsrNo: 0.4 }) });
+  assert.equal(r.reader, 'device'); assert.deepEqual(r.check, ['tsrNo']);
+  b.bad('SERVER', { action: 'extract', token: ASHA, photo: JPEG });
+});
+
+test('nonsense from a phone is ignored', () => {
+  const b = team();
+  b.state.ocrText = ocr;
+  assert.equal(b.ok({ action: 'extract', token: ASHA, photo: JPEG, device: 'x' }).reader, 'drive');
+  const r = b.ok({ action: 'extract', token: ASHA, photo: JPEG, device: { fields: { hospital: { a: 1 }, serialNo: '=1+1' }, sure: { hospital: 'x' }, serialOptions: [null, ['<b>', 1]] } });
+  assert.equal(r.fields.complaintNo, 'PM2610016099');
+});
+
+test('a look-alike serial number is corrected only when the hospital agrees too', () => {
+  const b = team();
+  b.ok({ action: 'importMachines', token: OWNER, rows: [{ ...FIELDS, serialNo: '153604' }, { ...FIELDS, serialNo: '153609', hospital: 'Zenith Diagnostics Nagpur', phone: '' }] });
+  const read = (fields, sure) => b.ok({ action: 'extract', token: ASHA, photo: JPEG, device: device({ serialNo: '153609', ...fields }, sure) });
+  const fixed = b.fn.enrich_({ ...FIELDS, serialNo: '153609' }, [{ ...FIELDS, serialNo: '153604' }], { sure: sureOf(0.7), serialOptions: [] });
+  assert.equal(fixed.fields.serialNo, '153604'); assert.match(fixed.warnings[0], /was read as 153609/);
+  const clear = b.fn.enrich_({ ...FIELDS, serialNo: '153609' }, [{ ...FIELDS, serialNo: '153604' }], { sure: sureOf(1), serialOptions: [] });
+  assert.equal(clear.fields.serialNo, '153609'); assert.match(clear.warnings[0], /machine list has 153604/);
+  const elsewhere = b.fn.enrich_({ ...FIELDS, serialNo: '153609' }, [{ ...FIELDS, serialNo: '153604', hospital: 'Zenith Diagnostics', phone: '' }], { sure: sureOf(0.7), serialOptions: [] });
+  assert.equal(elsewhere.fields.serialNo, '153609');
+  assert.match(read({}, {}).warnings[0], /registered at "Zenith/);
+});
+
+test('common words are spelled right, names are left alone', () => {
+  const b = team();
+  const spell = (hospital, city = '', machines = []) => { const f = { hospital, address: '', city }; b.fn.spellWords_(f, machines); return f; };
+  assert.equal(spell('Surya Diggnastic Centre').hospital, 'Surya Diagnostic Centre');
+  assert.equal(spell('ASHAPATHOLOGYLABOPATORY').hospital, 'ASHA PATHOLOGY LABORATORY');
+  assert.equal(spell('Ravi Patholagy Cuborutery').hospital, 'Ravi Pathology Laboratory');
+  assert.equal(spell('Vivekanand Manjara Trimurti').hospital, 'Vivekanand Manjara Trimurti');
+  assert.equal(spell('', 'Alibng', [{ city: 'Alibag' }]).city, 'Alibag');
+});
+
+test('other ways to write the date and report number', () => {
+  const b = team(), read = t => b.fn.tidyFields_(b.fn.parseReportText_(t));
+  assert.equal(read('Report No.: NKI/CS/ 179000 SA\nCall Attend Date: 29/Oct/26 Time: 2').tsrDate, '2026-10-29');
+  assert.equal(read('Report No.: NKI/CS/ 179000 SA\nCall Attend Date: 29/Oct/26 Time: 2').tsrNo, '179000SA');
+  assert.equal(read('Lab/Hospital Name: Ravi Clinic\nAddress: X').hospital, 'Ravi Clinic');
+});
+
 test('numbers add up', () => {
   const b = team();
   b.ok(b.save(ASHA, 'c1')); b.ok(b.save(ASHA, 'c2', { complaintNo: 'PM2609000001', tsrNo: '1', tsrDate: '2026-09-04', verified: 'Doubt' }));

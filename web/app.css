@@ -95,7 +95,10 @@ main section { margin-top: 2rem; }
 .photo { position: sticky; top: 0; z-index: 2; border: 1px solid var(--line); background: var(--wash); }
 .photo > p { padding: 1rem; }
 .photo .scroll { overflow: auto; height: 34vh; }
+.sheet { position: relative; }
 .photo img { display: block; width: 100%; max-width: none; }
+.sheet i { position: absolute; border: 2px solid var(--ink); border-radius: 4px; box-shadow: 0 0 0 2px var(--yellow); pointer-events: none; }
+.sheet i[hidden] { display: none; }
 .zoom { position: absolute; right: .5rem; bottom: .5rem; display: flex; gap: .4rem; }
 .zoom button { width: 44px; padding: 0; font-size: 1.4rem; }
 @media (min-width: 1000px) {
@@ -109,6 +112,8 @@ main section { margin-top: 2rem; }
 .field.wide { grid-column: 1 / -1; }
 .field small { min-height: 1.3em; }
 .field .register::before { content: ""; display: inline-block; width: .6em; height: .6em; background: var(--ink); margin-right: .4em; }
+.field .doubt { background: var(--yellow-wash); border-color: #d9b92c; }
+.field .doubt ~ small { color: var(--text); }
 .must { font-weight: 400; color: var(--quiet); font-size: .85rem; }
 .sure { border: 1px solid var(--line); border-radius: 6px; padding: .5rem 1rem 1rem; margin: 0; }
 .sure legend { font-weight: 600; padding: 0 .3rem; }
@@ -118,6 +123,7 @@ main section { margin-top: 2rem; }
 .end .main { min-height: 52px; padding-inline: 2rem; }
 .note { background: var(--wash); padding: .7rem .9rem; border-radius: 6px; margin-bottom: .8rem; }
 .note.warn { background: var(--pink-wash); border: 1px solid var(--pink); }
+.note.doubt { background: var(--yellow-wash); border: 1px solid #d9b92c; }
 .note.bad { background: var(--pink-wash); color: var(--red); }
 
 /* reports, numbers, team */

@@ -64,7 +64,14 @@ Website changes reach the app at once. You rebuild it only if the address, name 
 
 ## Reading handwriting better
 
-The default reader is free and private but weak on handwriting. Google's Gemini is much better. To switch, create a key at <https://aistudio.google.com/apikey> and add it as the script property `GEMINI_API_KEY`. Remove the property to switch back.
+The app reads reports on the phone, and asks Google Drive's text recognition when unsure. Both are free and private. What helps most:
+
+- **Load the machine list** (Team screen, from past claim workbooks). Known machines fill in the whole customer, spelled as in your sheet.
+- Lay the report flat, in good light, with the whole form in the photo.
+
+The first time, the app downloads about 10 MB for the reader, once per phone. Phones that cannot run it use Google Drive's reader alone.
+
+Google's Gemini may read names and addresses better still, but the free version is not private. To use it in place of Drive, create a key at <https://aistudio.google.com/apikey> and add it as the script property `GEMINI_API_KEY`. Remove the property to switch back.
 
 Read this first: the reports contain customer names and phone numbers.
 
@@ -82,4 +89,4 @@ Paste the new `Code.gs`, then **Deploy** > **Manage deployments** > edit > Versi
 - Do not change the **Report ID** column in the claim sheet. The app finds rows by it.
 - Edit reports in the app, not in the sheet. Changes typed in the sheet do not reach the database or the downloaded Excel.
 - Deleting a report removes its row from the claim sheet. The photo and database record stay.
-- Free limits that matter: 250 documents a day for the default reader (one per photo), 15 GB of Drive space. A report takes roughly 1 MB.
+- Free limits that matter: 250 documents a day for Google Drive's reader (after that the phone's own reader works alone), 360 MB a day of website traffic (about 30 new phones a day), 15 GB of Drive space. A report takes roughly 1 MB.
